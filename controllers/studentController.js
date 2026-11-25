@@ -1,5 +1,3 @@
-'use strict';
-
 /**
  * studentController.js — Sacred Heart College (SAHARCO)
  * ALL writes go to MySQL via db.pool. In-memory cache is kept in sync.

@@ -1,6 +1,5 @@
-'use strict';
-/**
- * archiveController.js — Former students and staff archive
+
+ /* archiveController.js — Former students and staff archive
  * Records are kept permanently for reference; source record is soft/hard deleted.
  */
 const db   = require('../config/db');
@@ -40,29 +39,6 @@ function shapeArchived(r) {
    allows Graduated/Transferred/Withdrawn/Expelled/Deceased/Unknown. The
    dashboard also sends Medical Leave, Sponsored Away, Suspended, Administrative
    and Other, so widen it to VARCHAR(30).                                       */
-let _archiveSchemaOk = false;
-async function ensureArchiveSchema() {
-  if (_archiveSchemaOk) return;
-  try {
-    await db.run("ALTER TABLE student_archive MODIFY exit_reason VARCHAR(30) NOT NULL DEFAULT 'Graduated'");
-  } catch (e) { console.warn('[archive] exit_reason widen skipped:', e.message); }
-  _archiveSchemaOk = true;
-}
-
-/* Add the field names the frontend pages read, next to the real columns. */
-function shapeArchived(r) {
-  if (!r) return r;
-  return {
-    ...r,
-    archive_type:   r.exit_reason,
-    notes:          r.exit_note,
-    session:        r.exit_session,
-    effective_date: r.archived_at ? new Date(r.archived_at).toISOString().slice(0, 10) : null,
-    class:          r.last_class,
-    arm:            r.last_arm,
-  };
-}
-
 /* ══════════════════════════════════════════════════════════════════════════
    STUDENT ARCHIVE
 ══════════════════════════════════════════════════════════════════════════ */
