@@ -1,0 +1,93 @@
+***************
+*** 188,194 ****
+      if (!row) return fail(res, 404, 'Archived student not found.');
+      // Also get their historical results
+      const results = await db.query('SELECT * FROM results WHERE student_id=? ORDER BY session, term', [req.params.id]);
+-     return ok(res, { ...row, results });
+    } catch (e) { return fail(res, 500, e.message); }
+  };
+  
+--- 216,222 ----
+      if (!row) return fail(res, 404, 'Archived student not found.');
+      // Also get their historical results
+      const results = await db.query('SELECT * FROM results WHERE student_id=? ORDER BY session, term', [req.params.id]);
++     return ok(res, { ...shapeArchived(row), results });
+    } catch (e) { return fail(res, 500, e.message); }
+  };
+  
+***************
+*** 196,203 ****
+  exports.archiveStudent = async (req, res) => {
+    try {
+      const { studentId } = req.params;
+-     const { exit_reason = 'Graduated', exit_note, exit_term, exit_session,
+-             forwarding_addr, certificate_no, final_gpa } = req.body ?? {};
+  
+      const student = await db.query1(
+        `SELECT s.*, c.name AS class_name FROM students s
+--- 224,241 ----
+  exports.archiveStudent = async (req, res) => {
+    try {
+      const { studentId } = req.params;
++     await ensureArchiveSchema();
++     const b = req.body ?? {};
++     // Accept both the DB names and the names used by the dashboard pages
++     const exit_reason     = b.exit_reason || b.archive_type || 'Graduated';
++     const exit_note       = b.exit_note   || b.notes        || b.reason || null;
++     const exit_term       = b.exit_term   || null;
++     const exit_session    = b.exit_session || b.session     || null;
++     const forwarding_addr = b.forwarding_addr;
++     const certificate_no  = b.certificate_no;
++     const final_gpa       = b.final_gpa;
++     const lastClassOver   = b.last_class;
++     const lastArmOver     = b.last_arm;
+  
+      const student = await db.query1(
+        `SELECT s.*, c.name AS class_name FROM students s
+***************
+*** 218,224 ****
+          admission_year, exit_year, exit_term, exit_session, exit_reason, exit_note,
+          final_gpa, certificate_no, forwarding_addr, archived_by, original_data)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+-       [student.id, student.name, student.class_name, student.arm,
+         student.gender, student.dob, student.parent, student.phone, student.address,
+         admissionYear, exitYear, exit_term || null, exit_session || null,
+         exit_reason, exit_note || null, final_gpa || null, certificate_no || null,
+--- 256,262 ----
+          admission_year, exit_year, exit_term, exit_session, exit_reason, exit_note,
+          final_gpa, certificate_no, forwarding_addr, archived_by, original_data)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
++       [student.id, student.name, lastClassOver || student.class_name, lastArmOver || student.arm,
+         student.gender, student.dob, student.parent, student.phone, student.address,
+         admissionYear, exitYear, exit_term || null, exit_session || null,
+         exit_reason, exit_note || null, final_gpa || null, certificate_no || null,
+***************
+*** 239,247 ****
+    try {
+      const archived = await db.query1('SELECT * FROM student_archive WHERE id=?', [req.params.id]);
+      if (!archived) return fail(res, 404, 'Archived student not found.');
+      await db.run(`UPDATE students SET active=1, status='active' WHERE id=?`, [req.params.id]);
+      await db.run('DELETE FROM student_archive WHERE id=?', [req.params.id]);
+-     return ok(res, { id: req.params.id, restored: true,
+        message: `${archived.name} has been restored to active students.` });
+    } catch (e) { return fail(res, 500, e.message); }
+  };
+--- 277,294 ----
+    try {
+      const archived = await db.query1('SELECT * FROM student_archive WHERE id=?', [req.params.id]);
+      if (!archived) return fail(res, 404, 'Archived student not found.');
++     const { class: newCls, arm: newArm } = req.body ?? {};
++     if (newCls) {
++       const clsObj = db.findClass(newCls);
++       if (!clsObj) return fail(res, 400, `Class "${newCls}" does not exist.`);
++       await db.run('UPDATE students SET class_id=?, arm=COALESCE(?, arm) WHERE id=?',
++         [clsObj.id, newArm || null, req.params.id]);
++     } else if (newArm) {
++       await db.run('UPDATE students SET arm=? WHERE id=?', [newArm, req.params.id]);
++     }
+      await db.run(`UPDATE students SET active=1, status='active' WHERE id=?`, [req.params.id]);
+      await db.run('DELETE FROM student_archive WHERE id=?', [req.params.id]);
++     return ok(res, { id: req.params.id, restored: true, class: newCls || null, arm: newArm || null,
+        message: `${archived.name} has been restored to active students.` });
+    } catch (e) { return fail(res, 500, e.message); }
+  };
