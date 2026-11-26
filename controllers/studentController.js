@@ -439,10 +439,26 @@ exports.remove = async (req, res) => {
     const row = await db.query1('SELECT id, name FROM students WHERE id = ?', [id]);
     if (!row) return fail(res, 404, 'Student not found.');
 
-    await db.run('DELETE FROM students WHERE id = ?', [id]);
-    db.students = db.students.filter(s => s.id !== id);
+    /* Student records are never destroyed by a normal delete: the student is moved
+       to the archive (soft delete) so results, attendance and fees stay linked.
+       A true hard delete needs ?permanent=1 AND ALLOW_PERMANENT_DELETE=true in .env. */
+    const wantsPermanent = ['1', 'true'].includes(String(req.query.permanent || '').toLowerCase());
+    if (wantsPermanent) {
+      if (process.env.ALLOW_PERMANENT_DELETE !== 'true')
+        return fail(res, 403, 'Permanent deletion is disabled. The student can be archived instead.');
+      await db.run('DELETE FROM students WHERE id = ?', [id]);
+      db.students = db.students.filter(s => s.id !== id);
+      return ok(res, { id, deleted: true, permanent: true, name: row.name });
+    }
 
-    return ok(res, { id, deleted: true, name: row.name });
+    const archive = require('./archiveController');
+    req.params.studentId = id;
+    req.body = {
+      exit_reason: 'Administrative',
+      exit_note:   (req.body && (req.body.exit_note || req.body.notes)) || 'Removed from the student list (delete request).',
+      ...(req.body || {}),
+    };
+    return archive.archiveStudent(req, res);
   } catch (e) { return fail(res, 500, e.message); }
 };
 
