@@ -1,3 +1,4 @@
+
 'use strict';
 
 /**
@@ -169,6 +170,67 @@ exports.getOneStudent = async (req, res) => {
   }
 };
 
+/* -------------------------------------------------------------------------- */
+/* KEEP THE SERVER'S IN-MEMORY STUDENT LIST IN STEP WITH THE DATABASE         */
+/* -------------------------------------------------------------------------- */
+
+/*
+ * db.students is a cache used by report cards, class lists, access tokens, etc.
+ * Update the cached object so an archived student disappears immediately.
+ */
+function syncStudentCache(studentId, patch) {
+  if (typeof db.findStudent !== 'function') return;
+
+  const cached = db.findStudent(studentId);
+
+  if (cached) {
+    Object.assign(cached, patch);
+  }
+}
+
+/*
+ * Completes the live-row and academic-data steps when an archive snapshot
+ * already exists. The stored procedure should be safe to retry.
+ */
+async function finishArchive(studentId) {
+  await db.run(
+    `UPDATE students SET active=0, status='left' WHERE id=?`,
+    [studentId]
+  );
+
+  syncStudentCache(studentId, {
+    active: false,
+    status: 'left',
+  });
+
+  let dataMoved = false;
+  let dataMoveError = null;
+
+  try {
+    const removeLive =
+      process.env.ARCHIVE_KEEP_LIVE_DATA === 'true' ? 0 : 1;
+
+    await db.run(
+      'CALL archive_student_data(?, ?)',
+      [studentId, removeLive]
+    );
+
+    dataMoved = true;
+
+  } catch (error) {
+    dataMoveError = error.message;
+
+    console.error(
+      '[archive] Academic data transfer failed for',
+      studentId,
+      '-',
+      error.message
+    );
+  }
+
+  return { dataMoved, dataMoveError };
+}
+
 /** POST /api/archive/students/:studentId */
 exports.archiveStudent = async (req, res) => {
   try {
@@ -202,12 +264,34 @@ exports.archiveStudent = async (req, res) => {
     }
 
     const exists = await db.query1(
-      'SELECT id FROM student_archive WHERE id=?',
+      'SELECT id, exit_reason FROM student_archive WHERE id=?',
       [studentId]
     );
 
     if (exists) {
-      return fail(res, 409, `Student ${studentId} is already in the archive.`);
+      /*
+       * An earlier attempt may have created the archive snapshot but failed
+       * before deactivating the student or transferring academic records.
+       *
+       * Complete the remaining operations instead of returning HTTP 409.
+       */
+      const finished = await finishArchive(studentId);
+
+      return ok(
+        res,
+        {
+          id: studentId,
+          archived: true,
+          alreadyArchived: true,
+          exit_reason: exists.exit_reason || exit_reason,
+          ...finished,
+        },
+        {
+          message: finished.dataMoved
+            ? `${student.name} was already in the archive; the remaining archive steps have been completed.`
+            : `${student.name} is in the archive and has been removed from active lists, but academic data transfer did not complete.`,
+        }
+      );
     }
 
     const admissionYear = student.created_at
@@ -254,6 +338,11 @@ exports.archiveStudent = async (req, res) => {
       `UPDATE students SET active=0, status='left' WHERE id=?`,
       [studentId]
     );
+
+    syncStudentCache(studentId, {
+      active: false,
+      status: 'left',
+    });
 
     // Move academic data into archived_* tables.
     // removeLive = 1: remove original academic records after copying.
@@ -331,8 +420,10 @@ exports.restoreStudent = async (req, res) => {
       }
     }
 
-    // Restore academic records before deleting the archive record.
-    // If restoration fails, retain the archive record.
+    /*
+     * Restore academic records before deleting the archive record.
+     * If restoration fails, retain the archive record.
+     */
     try {
       await db.run(
         'CALL restore_student_data(?)',
@@ -376,11 +467,22 @@ exports.restoreStudent = async (req, res) => {
       [studentId]
     );
 
-    // Delete archive snapshot last.
+    // Delete the archive snapshot only after successful restoration.
     await db.run(
       'DELETE FROM student_archive WHERE id=?',
       [studentId]
     );
+
+    // Update the in-memory cache only after all database steps succeed.
+    syncStudentCache(studentId, {
+      active: true,
+      status: 'active',
+      ...(classObject ? {
+        class_id: classObject.id,
+        class: newClass,
+      } : {}),
+      ...(newArm ? { arm: newArm } : {}),
+    });
 
     return ok(res, {
       id: studentId,
