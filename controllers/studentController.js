@@ -118,9 +118,11 @@ exports.getAll = async (req, res) => {
       if (cls)    { sql += ' AND c.name = ?';   params.push(cls); }
       if (arm)    { sql += ' AND s.arm = ?';    params.push(arm); }
       if (gender) { sql += ' AND s.gender = ?'; params.push(gender); }
-      if (active !== undefined && active !== '') {
+      /* Archived students (active=0) are hidden unless asked for: ?active=0 or ?active=all */
+      const act = String(active ?? '').toLowerCase();
+      if (act !== 'all') {
         sql += ' AND s.active = ?';
-        params.push(['0', 'false', 'no'].includes(String(active).toLowerCase()) ? 0 : 1);
+        params.push(['0', 'false', 'no'].includes(act) ? 0 : 1);
       }
       if (search) { sql += ' AND s.name LIKE ?';params.push(`%${search}%`); }
       if (attnBelow != null) { sql += ' AND s.attendance <= ?'; params.push(Number(attnBelow)); }
