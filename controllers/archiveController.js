@@ -13,6 +13,7 @@
  */
 
 const db = require('../config/db');
+const archiveData = require('../services/archiveData');
 
 const fail = (res, status, message) =>
   res.status(status).json({ success: false, message });
@@ -210,10 +211,7 @@ async function finishArchive(studentId) {
     const removeLive =
       process.env.ARCHIVE_KEEP_LIVE_DATA === 'true' ? 0 : 1;
 
-    await db.run(
-      'CALL archive_student_data(?, ?)',
-      [studentId, removeLive]
-    );
+    await archiveData.moveStudentData(studentId, removeLive === 1);
 
     dataMoved = true;
 
@@ -354,10 +352,7 @@ exports.archiveStudent = async (req, res) => {
       const removeLive =
         process.env.ARCHIVE_KEEP_LIVE_DATA === 'true' ? 0 : 1;
 
-      await db.run(
-        'CALL archive_student_data(?, ?)',
-        [studentId, removeLive]
-      );
+      await archiveData.moveStudentData(studentId, removeLive === 1);
 
       dataMoved = true;
 
@@ -425,10 +420,7 @@ exports.restoreStudent = async (req, res) => {
      * If restoration fails, retain the archive record.
      */
     try {
-      await db.run(
-        'CALL restore_student_data(?)',
-        [studentId]
-      );
+      await archiveData.restoreStudentData(studentId);
 
     } catch (error) {
       console.error(
@@ -492,6 +484,22 @@ exports.restoreStudent = async (req, res) => {
       message: `${archived.name} has been restored to active students.`,
     });
 
+  } catch (error) {
+    return fail(res, 500, error.message);
+  }
+};
+
+/** POST /api/archive/repair
+ *  Fixes students that are already in the archive but still show as active,
+ *  and moves their data into the archived_* tables. Safe to run more than once. */
+exports.repairArchive = async (req, res) => {
+  try {
+    const removeLive = process.env.ARCHIVE_KEEP_LIVE_DATA !== 'true';
+    const result = await archiveData.repairArchive(removeLive);
+    return ok(res, result, {
+      message: `${result.fixed} of ${result.processed} archived student(s) repaired.`
+        + (result.failed.length ? ` ${result.failed.length} failed.` : ''),
+    });
   } catch (error) {
     return fail(res, 500, error.message);
   }

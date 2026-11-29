@@ -36,6 +36,9 @@ router.post('/students/:studentId', admin, ac.archiveStudent);
 // Restore student
 router.delete('/students/:id/restore', admin, ac.restoreStudent);
 
+// Repair: archived students that are still active / whose data has not moved
+router.post('/repair', admin, ac.repairArchive);
+
 /* -------------------------------------------------------------------------- */
 /* STAFF ARCHIVE                                                              */
 /* -------------------------------------------------------------------------- */
