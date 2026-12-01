@@ -6,6 +6,22 @@ const { authenticate, authorize } = require('../middleware/auth');
 
 const router = express.Router();
 
+/* Student IDs look like SAHARCO/20260521/0011 and contain "/".  If a client sends
+   them unencoded the URL has extra path segments and no route matches (404).
+   Re-encode the ID into a single segment before routing, so both
+   /students/SAHARCO%2F20260521%2F0011/restore  and
+   /students/SAHARCO/20260521/0011/restore      work. */
+router.use((req, _res, next) => {
+  const m = req.url.match(/^\/(students|staff)\/(.+?)(\/restore)?(\?.*)?$/);
+  if (m) {
+    const [, kind, rest, restore = '', query = ''] = m;
+    if (rest.includes('/') && rest !== 'export/csv') {
+      req.url = `/${kind}/${encodeURIComponent(rest)}${restore}${query}`;
+    }
+  }
+  next();
+});
+
 // Authentication and authorization
 router.use(authenticate);
 
