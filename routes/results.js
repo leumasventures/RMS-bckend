@@ -8,6 +8,7 @@ const express = require('express');
 const rc      = require('../controllers/resultController');
 const { authenticate, authorize, teacherScope } = require('../middleware/auth');
 const { parentAuth, requireOwnStudent }         = require('../middleware/parentAuth');
+const resultToken = require('../middleware/resultToken');
 
 const router    = express.Router();
 const adminOnly = authorize('Admin');
@@ -58,5 +59,8 @@ router.post('/bulk', ...scoped, rc.bulkUpsert);
 router.get   ('/:id', authenticate, rc.getOne);
 router.put   ('/:id', ...scoped,    rc.update);
 router.delete('/:id', authenticate, adminOnly, rc.remove);
+router.get('/student/:studentId',     parentAuth, requireOwnStudent, resultToken, rc.getStudentResults);
+router.get('/report-card/:studentId', parentAuth, requireOwnStudent, resultToken, rc.getReportCard);
+router.get('/remarks/:studentId',     parentAuth, requireOwnStudent, resultToken, rc.getRemarks);
 
 module.exports = router;
