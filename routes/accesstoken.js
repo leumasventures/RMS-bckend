@@ -16,6 +16,9 @@
  *  DELETE /api/access-tokens/:code     — delete a token
  */
 
+const crypto = require('crypto');
+const rand = () => crypto.randomBytes(2).toString('hex').toUpperCase();
+
 const express = require('express');
 const router  = express.Router();
 const { authenticate, authorize } = require('../middleware/auth');
@@ -36,7 +39,15 @@ const adminOnly   = [authenticate, authorize('Admin')];
  * Returns { valid, student_id, student_name, term, session, expires_at }
  * Also increments the `used` counter.
  */
-router.post('/validate', async (req, res) => {
+const tries = new Map();
+const limit = (req, res, next) => {
+  const now = Date.now();
+  let t = tries.get(req.ip);
+  if (!t || now > t.reset) tries.set(req.ip, t = { n: 0, reset: now + 15 * 60000 });
+  if (++t.n > 10) return res.status(429).json({ success: false, message: 'Too many attempts. Try again in 15 minutes.' });
+  next();
+};
+router.post('/validate', limit, async (req, res) => {
   try {
     const { code, studentId } = req.body || {};
     if (!code) {
@@ -161,7 +172,6 @@ router.post('/', ...staffAccess, async (req, res) => {
       if (stu) { sName = stu.name; sClass = sClass || stu.cn; sArm = sArm || stu.arm; }
     }
 
-    const rand      = () => Math.random().toString(36).substring(2, 6).toUpperCase();
     const code      = `SHC-${rand()}-${rand()}`;
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + Number(expiresIn));
