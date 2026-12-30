@@ -76,7 +76,8 @@ app.use('/api/levies',          require('./routes/levies'));
 app.use('/api/student-finance', require('./routes/studentFinance'));
 
 // accesstoken.js now has a public POST /validate endpoint
-app.use('/api/access-tokens',   require('./routes/accesstoken'));
+app.use('/api/access-tokens', require('./routes/accesstoken'));
+app.use('/api/access-tokens', require('./routes/tokenSend'));
 
 app.use('/api/users',           require('./routes/users'));
 app.use('/api/timetable',       require('./routes/timetable'));
