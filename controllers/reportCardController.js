@@ -390,63 +390,48 @@ exports.getOne = (req, res) => {
    Body: { term*, session*, type*: 'teacher'|'principal', value* }
    Teacher → teacherRemark only. Admin → either.
 ═══════════════════════════════════════════════════════════════════════════ */
-exports.saveRemark = (req, res) => {
-  const { studentId }             = req.params;
-  const { term, session, type, value } = req.body;
+exports.saveRemark = async (req, res) => {
+  const b = req.body || {};
+  const studentId = req.params.studentId || b.studentId || b.student_id;
+  const { term, session } = b;
+  const type = b.type || (b.teacherRemark !== undefined ? 'teacher'
+                        : b.principalRemark !== undefined ? 'principal' : null);
+  const value = b.value ?? b[`${type}Remark`];
 
-  const missing = ['term','session','type'].filter(f => req.body[f] == null || req.body[f] === '');
-  if (req.body.value === undefined || req.body.value === null) missing.push('value');
-  if (missing.length) return fail(res, 400, `Missing: ${missing.join(', ')}.`);
-
-  if (!['teacher','principal'].includes(type))
-    return fail(res, 400, 'type must be "teacher" or "principal".');
-
+  if (!studentId || !term || !session || value == null || !['teacher', 'principal'].includes(type))
+    return fail(res, 400, 'studentId, term, session and a remark are required.');
   if (type === 'principal' && req.user.role !== 'Admin')
     return fail(res, 403, "Only Admin can save the principal's remark.");
 
   const student = db.findStudent(studentId);
   if (!student) return fail(res, 404, `Student "${studentId}" not found.`);
-
   if (req.user.role === 'Teacher' && !canViewClass(req.user, student.class, student.arm))
     return fail(res, 403, 'You can only add remarks for your assigned class/arm.');
 
   const col    = type === 'teacher' ? 'teacher_remark' : 'principal_remark';
-  const strVal = String(value);
+  const key    = type === 'teacher' ? 'teacherRemark' : 'principalRemark';
+  const strVal = String(value).trim();
 
-  db.run(
-    `INSERT INTO report_card_remarks (student_id, term, session, ${col})
-     VALUES (?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE ${col}=VALUES(${col})`,
-    [studentId, term, session, strVal]
-  ).then(() => {
-    // Keep in-memory cache in sync
-    const remarks = ensureCollection('remarks');
-    let entry = remarks.find(r => r.studentId === studentId && r.term === term && r.session === session);
-    if (entry) {
-      entry[type === 'teacher' ? 'teacherRemark' : 'principalRemark'] = strVal;
-    } else {
-      entry = {
-        studentId, term, session,
-        teacherRemark:   type === 'teacher'   ? strVal : '',
-        principalRemark: type === 'principal' ? strVal : '',
-      };
-      remarks.push(entry);
-    }
-  }).catch(e => console.error('[saveRemark DB]', e.message));
+  try {
+    await db.run(
+      `INSERT INTO report_card_remarks (student_id, term, session, ${col})
+       VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE ${col}=VALUES(${col})`,
+      [studentId, term, session, strVal]
+    );
+  } catch (e) {
+    console.error('[saveRemark DB]', e.message);
+    return fail(res, 500, 'Remark was not saved.');
+  }
 
-  // Also update in-memory immediately (don't wait for DB)
+  // Update the in-memory copy only after the database save succeeds
   const remarks = ensureCollection('remarks');
   let entry = remarks.find(r => r.studentId === studentId && r.term === term && r.session === session);
-  if (entry) {
-    entry[type === 'teacher' ? 'teacherRemark' : 'principalRemark'] = strVal;
-  } else {
-    entry = {
-      studentId, term, session,
-      teacherRemark:   type === 'teacher'   ? strVal : '',
-      principalRemark: type === 'principal' ? strVal : '',
-    };
+  if (!entry) {
+    entry = { studentId, term, session, teacherRemark: '', principalRemark: '' };
     remarks.push(entry);
   }
+  entry[key] = strVal;
 
   return ok(res, entry);
 };
