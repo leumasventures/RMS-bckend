@@ -1,14 +1,9 @@
 'use strict';
 /**
  * routes/studentFinance.js — Sacred Heart College
- *
- * Key changes vs original:
- *  • All GET (read) endpoints accept parent JWT via parentAuth.
- *    requireOwnStudent ensures parents only see their ward's data.
- *    The ?sid= query param is bridged to req.params.studentId via sidToParam.
- *  • All POST/PATCH/DELETE (write) endpoints still require staff JWT.
+ *  • Read endpoints accept a parent JWT or a staff JWT (parents: own ward only).
+ *  • Write endpoints and exports require a staff JWT.
  */
-
 const express = require('express');
 const fc      = require('../controllers/studentFinanceController');
 const { authenticate, authorize }       = require('../middleware/auth');
@@ -18,49 +13,35 @@ const router      = express.Router();
 const adminBursar = [authenticate, authorize('Admin', 'Bursar')];
 const adminOnly   = [authenticate, authorize('Admin')];
 
-/* ── Bridge ?sid= query param into req.params for requireOwnStudent ── */
-function sidToParam(req, _res, next) {
-  if (req.query.sid && !req.params.studentId) {
-    req.params.studentId = req.query.sid;
-  }
+/* Copy ?sid= (or body studentId) into req.params for the controller */
+function sid(req, res, next) {
+  const id = String(req.query.sid || req.query.studentId || req.body?.studentId || '').trim();
+  if (!id) return res.status(400).json({ success: false, message: 'sid (student ID) is required.' });
+  req.params.studentId = id;
   next();
 }
 
-/* ═══════════════════════════════════════════════════════════════════════
-   READ endpoints — parent JWT OR staff JWT accepted
-═══════════════════════════════════════════════════════════════════════ */
+const read = [parentAuth, sid, requireOwnStudent];
 
-router.get('/summary',  sidToParam, parentAuth, requireOwnStudent, fc.getSummary);
-router.get('/charges',  sidToParam, parentAuth, requireOwnStudent, fc.getCharges);
-router.get('/payments', sidToParam, parentAuth, requireOwnStudent, fc.getPayments);
-router.get('/levies',   sidToParam, parentAuth, requireOwnStudent, fc.getLevies);
-router.get('/ledger',   sidToParam, parentAuth, requireOwnStudent, fc.getLedger);
+/* ── Read: parent or staff ── */
+router.get('/summary',            ...read, fc.getSummary);
+router.get('/charges',            ...read, fc.getCharges);
+router.get('/payments',           ...read, fc.getPayments);
+router.get('/levies',             ...read, fc.getLevies);
+router.get('/ledger',             ...read, fc.getLedger);
+router.get('/statement',          ...read, fc.getStatement);
+router.get('/receipt/:paymentId', ...read, fc.getReceipt);
 
-/* ═══════════════════════════════════════════════════════════════════════
-   STAFF-ONLY exports & class views
-═══════════════════════════════════════════════════════════════════════ */
+/* ── Exports and class views: Admin and Bursar ── */
+router.get('/export',        ...adminBursar, sid, fc.exportCSV);
+router.get('/export-class',  ...adminBursar, fc.exportClassCSV);
+router.get('/class-summary', ...adminBursar, fc.getClassSummary);
 
-router.get('/export',         ...adminBursar, fc.exportCSV);
-router.get('/export-class',   ...adminBursar, fc.exportClassCSV);
-router.get('/class-summary',  ...adminBursar, fc.getClassSummary);
-
-/* ═══════════════════════════════════════════════════════════════════════
-   WRITE endpoints — staff only
-═══════════════════════════════════════════════════════════════════════ */
-
-// Record a payment against an existing charge
-router.post('/pay',         ...adminBursar, fc.recordPayment);
-
-// Pay all outstanding charges in one bulk payment
-router.post('/pay-all',     ...adminBursar, fc.payAll);
-
-// Add a single charge / direct payment
-router.post('/charge',      ...adminBursar, fc.addCharge);
-
-// Bulk assign a fee to an entire class
+/* ── Writes ── */
+router.post('/pay',         ...adminBursar, sid, fc.recordPayment);
+router.post('/pay-all',     ...adminBursar, sid, fc.payAll);
+router.post('/charge',      ...adminBursar, sid, fc.addCharge);
 router.post('/bulk-charge', ...adminBursar, fc.bulkCharge);
-
-// Manual ledger adjustment — Admin only
-router.post('/adjustment',  ...adminOnly,   fc.addAdjustment);
+router.post('/adjustment',  ...adminOnly,   sid, fc.addAdjustment);
 
 module.exports = router;
