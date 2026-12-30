@@ -39,37 +39,25 @@ function setCors(req, res) {
  * parentAuth(req, res, next)
  * Authenticates parent OR staff token.
  */
+const { authenticate } = require('./auth');
+
 exports.parentAuth = (req, res, next) => {
-  let token = null;
-  const h = req.headers['authorization'] || req.headers['Authorization'];
-  if (h && h.startsWith('Bearer ')) token = h.slice(7).trim();
-  if (!token && req.cookies?.access_token) token = req.cookies.access_token;
+  const h = req.headers.authorization || '';
+  const token = h.startsWith('Bearer ') ? h.slice(7).trim() : req.cookies?.access_token;
+  let payload = null;
+  try { payload = jwt.verify(token, SECRET); } catch {}
 
-  if (!token) {
-    setCors(req, res);
-    return res.status(401).json({ success: false, message: 'Authentication required.' });
-  }
-
-  try {
-    const payload = jwt.verify(token, SECRET);
-
-    if (payload.type === 'parent') {
-      req.isParent        = true;
-      req.parentStudentId = payload.studentId;
-    } else {
-      req.isParent = false;
-      req.user     = payload;
-    }
+  if (payload?.type === 'parent') {
+    req.isParent = true;
+    req.parentStudentId = payload.studentId;
+    req.user = { role: 'Parent', wardId: payload.studentId, ward_id: payload.studentId };
     return next();
-  } catch (err) {
-    setCors(req, res);
-    return res.status(401).json({
-      success: false,
-      message: err.name === 'TokenExpiredError'
-        ? 'Session expired. Please log in again.'
-        : 'Invalid token. Please log in again.',
-    });
   }
+  return authenticate(req, res, () => {
+    req.isParent = req.user.role === 'Parent';
+    req.parentStudentId = req.user.wardId || req.user.ward_id;
+    next();
+  });
 };
 
 /**
